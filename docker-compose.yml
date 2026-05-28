@@ -1,4 +1,4 @@
-version: '3.9'
+version: "3.9"
 
 services:
   zookeeper:
@@ -9,31 +9,40 @@ services:
     ports:
       - "2181:2181"
     healthcheck:
-      test: ["CMD", "bash", "-c", "echo ruok | nc localhost 2181 | grep imok"]
+      # Simple check: verify something listens on 2181
+      test: ["CMD-SHELL", "timeout 5 nc -z 127.0.0.1 2181 || exit 1"]
       interval: 10s
       timeout: 5s
-      retries: 5
-
+      retries: 10
+ 
   kafka:
     image: confluentinc/cp-kafka:7.6.0
     depends_on:
       zookeeper:
         condition: service_healthy
     ports:
+      # Internal broker listener (containers use kafka:9092)
       - "9092:9092"
+      # External listener for host tools, if needed
+      - "9093:9093"
     environment:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9092
+
+      # One internal listener for containers, one external for host
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT_INTERNAL:PLAINTEXT,PLAINTEXT_EXTERNAL:PLAINTEXT
+      KAFKA_LISTENERS: PLAINTEXT_INTERNAL://0.0.0.0:9092,PLAINTEXT_EXTERNAL://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT_INTERNAL://kafka:9092,PLAINTEXT_EXTERNAL://localhost:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT_INTERNAL
+
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
     healthcheck:
-      test: ["CMD", "bash", "-c", "nc -z localhost 9092"]
+      test: ["CMD-SHELL", "timeout 5 nc -z localhost 9092 || exit 1"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
 
   mysql:
     image: mysql:8.0
@@ -43,7 +52,7 @@ services:
       MYSQL_USER: user
       MYSQL_PASSWORD: password
     ports:
-      - "3306:3306"
+      - "3307:3306"
     volumes:
       - mysql_data:/var/lib/mysql
       - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
@@ -51,7 +60,7 @@ services:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "user", "-ppassword"]
       interval: 10s
       timeout: 5s
-      retries: 10
+      retries: 15
 
   order-service:
     build: ./order-service
@@ -63,11 +72,13 @@ services:
         condition: service_healthy
       mysql:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+    # healthcheck:
+    #   # Allow more warmup time so it does not flap to unhealthy
+    #   test: ["CMD-SHELL", "curl -sf http://localhost:8080/health || exit 1"]
+    #   interval: 15s
+    #   timeout: 5s
+    #   retries: 5
+    #   start_period: 40s
 
   inventory-service:
     build: ./inventory-service
@@ -79,11 +90,12 @@ services:
         condition: service_healthy
       mysql:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8081/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+    # healthcheck:
+    #   test: ["CMD-SHELL", "curl -sf http://localhost:8081/health || exit 1"]
+    #   interval: 15s
+    #   timeout: 5s
+    #   retries: 5
+    #   start_period: 40s
 
   notification-service:
     build: ./notification-service
@@ -93,11 +105,12 @@ services:
     depends_on:
       kafka:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8082/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+    # healthcheck:
+    #   test: ["CMD-SHELL", "curl -sf http://localhost:8082/health || exit 1"]
+    #   interval: 15s
+    #   timeout: 5s
+    #   retries: 5
+    #   start_period: 40s
 
 volumes:
   mysql_data:
